@@ -16,7 +16,10 @@ import mss.workout_backend.profile.FitnessGoal;
 import mss.workout_backend.profile.ProfileService;
 import mss.workout_backend.profile.ProfileRepository;
 import mss.workout_backend.profile.dto.ProfileRequest;
+import mss.workout_backend.progress.WorkoutLogRepository;
+import mss.workout_backend.progress.WeeklyScoreRepository;
 import mss.workout_backend.user.UserRepository;
+import mss.workout_backend.workout.dto.CompleteWorkoutSessionRequest;
 import mss.workout_backend.workout.dto.GenerateWorkoutPlanRequest;
 import mss.workout_backend.workout.repository.WorkoutPlanRepository;
 import mss.workout_backend.workout.repository.WorkoutSessionExerciseRepository;
@@ -55,11 +58,19 @@ class WorkoutServiceTests {
     private ExerciseRepository exerciseRepository;
 
     @Autowired
+    private WorkoutLogRepository workoutLogRepository;
+
+    @Autowired
+    private WeeklyScoreRepository weeklyScoreRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @BeforeEach
     void cleanDatabase() {
         SecurityContextHolder.clearContext();
+        weeklyScoreRepository.deleteAll();
+        workoutLogRepository.deleteAll();
         workoutSessionExerciseRepository.deleteAll();
         workoutSessionRepository.deleteAll();
         workoutPlanRepository.deleteAll();
@@ -109,6 +120,30 @@ class WorkoutServiceTests {
 
         assertEquals(WorkoutPlanStatus.ACTIVE, response.status());
         assertEquals(3, response.sessions().size());
+    }
+
+    @Test
+    void sessionDetailReturnsExercisesForOwnedSession() {
+        var plan = workoutService.generatePlan(new GenerateWorkoutPlanRequest(LocalDate.of(2026, 8, 17)));
+        Long sessionId = plan.sessions().getFirst().id();
+
+        var detail = workoutService.getSessionDetail(sessionId);
+
+        assertEquals(sessionId, detail.id());
+        assertEquals(WorkoutSessionStatus.PLANNED, detail.status());
+        assertEquals(5, detail.exercises().size());
+    }
+
+    @Test
+    void completeSessionUpdatesStatusAndCreatesWorkoutLog() {
+        var plan = workoutService.generatePlan(new GenerateWorkoutPlanRequest(LocalDate.of(2026, 8, 17)));
+        Long sessionId = plan.sessions().getFirst().id();
+
+        var detail = workoutService.completeSession(sessionId, new CompleteWorkoutSessionRequest(28));
+
+        assertEquals(WorkoutSessionStatus.COMPLETED, detail.status());
+        assertEquals(1, workoutLogRepository.findAll().size());
+        assertEquals(28, workoutLogRepository.findAll().getFirst().getDurationMinutes());
     }
 
     private void seedExercises() {

@@ -1,0 +1,11 @@
+target/
+.git/
+.idea/
+.settings/
+.classpath
+.project
+*.iml
+*.iws
+*.ipr
+.env
+*.log

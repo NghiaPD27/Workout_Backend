@@ -1,6 +1,7 @@
 package mss.workout_backend.workout;
 
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import mss.workout_backend.common.exception.BadRequestException;
@@ -12,10 +13,15 @@ import mss.workout_backend.exercise.ExerciseRepository;
 import mss.workout_backend.profile.ExperienceLevel;
 import mss.workout_backend.profile.Profile;
 import mss.workout_backend.profile.ProfileRepository;
+import mss.workout_backend.progress.WorkoutLog;
+import mss.workout_backend.progress.WorkoutLogRepository;
 import mss.workout_backend.security.CurrentUserService;
 import mss.workout_backend.user.User;
+import mss.workout_backend.workout.dto.CompleteWorkoutSessionRequest;
 import mss.workout_backend.workout.dto.GenerateWorkoutPlanRequest;
 import mss.workout_backend.workout.dto.WorkoutPlanResponse;
+import mss.workout_backend.workout.dto.WorkoutSessionDetailResponse;
+import mss.workout_backend.workout.dto.WorkoutSessionExerciseResponse;
 import mss.workout_backend.workout.dto.WorkoutSessionSummaryResponse;
 import mss.workout_backend.workout.repository.WorkoutPlanRepository;
 import mss.workout_backend.workout.repository.WorkoutSessionExerciseRepository;
@@ -32,6 +38,7 @@ public class WorkoutService {
     private final WorkoutSessionExerciseRepository workoutSessionExerciseRepository;
     private final ExerciseRepository exerciseRepository;
     private final WorkoutPlanGeneratorService generatorService;
+    private final WorkoutLogRepository workoutLogRepository;
 
     public WorkoutService(
             CurrentUserService currentUserService,
@@ -40,7 +47,8 @@ public class WorkoutService {
             WorkoutSessionRepository workoutSessionRepository,
             WorkoutSessionExerciseRepository workoutSessionExerciseRepository,
             ExerciseRepository exerciseRepository,
-            WorkoutPlanGeneratorService generatorService
+            WorkoutPlanGeneratorService generatorService,
+            WorkoutLogRepository workoutLogRepository
     ) {
         this.currentUserService = currentUserService;
         this.profileRepository = profileRepository;
@@ -49,6 +57,7 @@ public class WorkoutService {
         this.workoutSessionExerciseRepository = workoutSessionExerciseRepository;
         this.exerciseRepository = exerciseRepository;
         this.generatorService = generatorService;
+        this.workoutLogRepository = workoutLogRepository;
     }
 
     @Transactional
@@ -80,6 +89,33 @@ public class WorkoutService {
                 .orElseThrow(() -> new ResourceNotFoundException("Active workout plan was not found"));
         List<WorkoutSession> sessions = workoutSessionRepository.findByWorkoutPlanOrderByScheduledDateAsc(plan);
         return toResponse(plan, sessions);
+    }
+
+    @Transactional(readOnly = true)
+    public WorkoutSessionDetailResponse getSessionDetail(Long sessionId) {
+        User user = currentUserService.getCurrentUser();
+        WorkoutSession session = findOwnedSession(sessionId, user);
+        return toDetailResponse(session);
+    }
+
+    @Transactional
+    public WorkoutSessionDetailResponse completeSession(Long sessionId, CompleteWorkoutSessionRequest request) {
+        User user = currentUserService.getCurrentUser();
+        WorkoutSession session = findOwnedSession(sessionId, user);
+
+        Instant completedAt = Instant.now();
+        session.setStatus(WorkoutSessionStatus.COMPLETED);
+        session.setCompletedAt(completedAt);
+
+        WorkoutLog log = new WorkoutLog();
+        log.setUser(user);
+        log.setWorkoutSession(session);
+        log.setStartedAt(completedAt.minusSeconds(request.durationMinutes() * 60L));
+        log.setCompletedAt(completedAt);
+        log.setDurationMinutes(request.durationMinutes());
+        workoutLogRepository.save(log);
+
+        return toDetailResponse(session);
     }
 
     private List<WorkoutSession> createSessions(WorkoutPlan plan, Profile profile, LocalDate startDate) {
@@ -175,5 +211,25 @@ public class WorkoutService {
                 .map(WorkoutSessionSummaryResponse::from)
                 .toList();
         return WorkoutPlanResponse.from(plan, sessionResponses);
+    }
+
+    private WorkoutSession findOwnedSession(Long sessionId, User user) {
+        WorkoutSession session = workoutSessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Workout session was not found"));
+
+        if (!session.getWorkoutPlan().getUser().getId().equals(user.getId())) {
+            throw new ResourceNotFoundException("Workout session was not found");
+        }
+
+        return session;
+    }
+
+    private WorkoutSessionDetailResponse toDetailResponse(WorkoutSession session) {
+        List<WorkoutSessionExerciseResponse> exercises = workoutSessionExerciseRepository
+                .findByWorkoutSessionOrderByOrderIndexAsc(session)
+                .stream()
+                .map(WorkoutSessionExerciseResponse::from)
+                .toList();
+        return WorkoutSessionDetailResponse.from(session, exercises);
     }
 }
